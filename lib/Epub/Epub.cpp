@@ -1,6 +1,7 @@
 #include "Epub.h"
 
 #include <ArduinoJson.h>
+#include <CoverOverride.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <GifImageLayout.h>
@@ -1219,7 +1220,9 @@ const std::string& Epub::getLanguage() const {
 }
 
 bool Epub::hasCoverImage() const {
-  return bookMetadataCache && bookMetadataCache->isLoaded() && !bookMetadataCache->coreMetadata.coverItemHref.empty();
+  return (bookMetadataCache && bookMetadataCache->isLoaded() &&
+          !bookMetadataCache->coreMetadata.coverItemHref.empty()) ||
+         !CoverOverride::existingOverride(cachePath).empty();
 }
 
 std::string Epub::getCoverBmpPath(bool cropped, ImageToneProfile toneProfile) const {
@@ -1316,7 +1319,7 @@ bool Epub::generateCoverBmp(bool cropped, const GfxRenderer* renderer, const int
     return false;
   }
 
-  const auto coverImageHref = bookMetadataCache->coreMetadata.coverItemHref;
+  const auto coverImageHref = CoverOverride::effectiveHref(cachePath, bookMetadataCache->coreMetadata.coverItemHref);
   if (coverImageHref.empty()) {
     LOG_ERR("EBP", "No known cover image");
     return false;
@@ -1417,7 +1420,7 @@ bool Epub::generateThumbBmp(int width, int height, const GfxRenderer* renderer, 
 bool Epub::tryGenerateJpegThumbPair(int width, int height, int secondWidth, int secondHeight,
                                     const GfxRenderer& renderer, int readerFontId) const {
   if (!bookMetadataCache || !bookMetadataCache->isLoaded()) return false;
-  const auto& href = bookMetadataCache->coreMetadata.coverItemHref;
+  const auto href = CoverOverride::effectiveHref(cachePath, bookMetadataCache->coreMetadata.coverItemHref);
   if (!FsHelpers::hasJpgExtension(href)) return false;
 
   std::string sourcePath;
@@ -1489,6 +1492,8 @@ std::string Epub::getCachedCoverImagePath(const std::string& coverImageHref) con
 }
 
 bool Epub::ensureCachedCoverImage(const std::string& coverImageHref, std::string& outPath) const {
+  outPath = CoverOverride::existingOverride(getCachePath());
+  if (!outPath.empty()) return true;
   outPath = getCachedCoverImagePath(coverImageHref);
   if (outPath.empty()) {
     LOG_ERR("EBP", "Cover image is not a supported format, cannot cache source");
@@ -1546,7 +1551,8 @@ bool Epub::generateThumbBmpInternal(int width, int height, const bool adaptiveCo
     return false;
   }
 
-  const auto& coverImageHref = coverHrefOverride ? *coverHrefOverride : bookMetadataCache->coreMetadata.coverItemHref;
+  const auto coverImageHref = CoverOverride::effectiveHref(
+      cachePath, coverHrefOverride ? *coverHrefOverride : bookMetadataCache->coreMetadata.coverItemHref);
   if (coverImageHref.empty()) {
     LOG_DBG("EBP", "No known cover image for thumbnail");
   } else if (FsHelpers::hasJpgExtension(coverImageHref)) {

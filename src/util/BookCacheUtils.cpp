@@ -47,6 +47,7 @@ constexpr PreservedCacheFile CACHE_CLEAR_USER_STATE_FILES[] = {
     {"progress-path.bin", "clear_preserve_progress-path.bin"},
     {"progress-path.bin.bak", "clear_preserve_progress-path.bin.bak"},
     {"progress-path.bin.tmp", "clear_preserve_progress-path.bin.tmp"},
+    {"cover_override.jpg", "clear_preserve_cover_override.jpg"},
     {"dictionary_history.txt", "clear_preserve_dictionary_history.txt"},
     {"dictionary_history.txt.bak", "clear_preserve_dictionary_history.txt.bak"},
     {"reading_stats_off", "clear_preserve_reading_stats_off"},
