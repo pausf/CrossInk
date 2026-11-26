@@ -3,7 +3,7 @@
 Tracker: none
 Targets: cover-override
 Durable decisions: the ones in Prior decisions below and in spec-fork-sync.md
-Governs: lib/CoverOverride/** lib/OpenLibrary/** src/activities/cover/** test/cover_override/** test/open_library/**
+Governs: lib/CoverOverride/** lib/OpenLibrary/** src/activities/cover/** test/cover_override/** test/open_library/** lib/Epub/Epub.cpp src/util/BookCacheUtils.cpp src/activities/home/BookActions.cpp src/activities/home/FileBrowserActionActivity.h src/activities/library/LibraryActivity.cpp src/activities/home/FileBrowserActivity.cpp src/activities/home/SavedItemsHomeActivity.cpp
 Kind: new work (not a bug)
 
 ## Ask (verbatim)
@@ -38,31 +38,38 @@ want to depend on an upstream PR.
 - Q: ¿Desde dónde lanzar «Cambiar portada»? → A: Menú del libro (Recommended)
 - Q: ¿Cómo elegir entre portadas? → A: Una a una (Recommended)
 - Q: ¿Qué hacer si el merge con una versión oficial falla? → A: Abrir un issue (Recommended)
+- Q: ¿Cómo lleva el robot el cambio encima de cada versión oficial? → A: Merge en rama fija (Recommended). Rechazadas: parches con git am -3 (cada conflicto obliga a regenerar parches), rebase + force-push (reescribe historia, prohibido por el contrato)
+- Q: (review-spec) ¿Restaurar pide confirmación? → A: no; la portada original sigue dentro del EPUB (assumed — si se quiere, un diálogo más en la tarea 5)
+- Q: (review-spec) ¿Elementos guardados también ofrece «Cambiar portada»? → A: sí, es el mismo menú del libro (assumed)
+- Q: (review-spec) ¿Primera ejecución del robot sin releases en el fork? → A: publica la estable más nueva ≥ v2.0.0, sin rellenar las intermedias (assumed — un lector solo necesita la última)
+- Q: (review-spec) ¿Conflicto que dura varios días? → A: un issue por tag; si ya hay uno abierto con ese título, no abre otro (assumed)
 
 ## Outcomes
 
-- From the book menu (long-press or Confirm-hold) in **Library** and **Browse Files**, an EPUB offers
+- From the book menu (long-press or Confirm-hold) in **Library**, **Browse Files** and **Saved items**, an EPUB offers
   **Change cover**. It opens a search prefilled with the book's title and author, editable with the
   on-screen keyboard.
 - The search asks Open Library over HTTPS. If Wi-Fi is off, it opens the existing Wi-Fi picker
   first.
 - Results are shown **one at a time, full screen**. Left/right (or swipe) moves between them, and
   Confirm sets the one on screen.
-- After Confirm, home, Library grid, carousel and sleep screen all show the new cover. No reboot,
-  no manual cache clear.
+- After Confirm, home (including the carousel theme), Library grid and sleep screen all show the
+  new cover. No reboot, no manual cache clear.
+- With zero usable results, the screen says no covers were found. A result whose image cannot be
+  shown says so and cannot be confirmed. Back on the keyboard, the Wi-Fi picker or the preview
+  returns to the book menu and changes nothing.
 - The same menu offers **Restore original cover** while an override exists. It brings back the
   EPUB's own cover everywhere.
-- The override survives **Delete cache**, a reboot and an OTA update. It is lost only if the book
-  is renamed or moved, the same as every other per-book state.
-- The fork's OTA checks `pausf/CrossInk` releases. See `spec-fork-sync.md` for how those
-  releases are produced.
+- The override survives **Delete cache** and a reboot. OTA writes flash, never the SD card, so an
+  update does not touch it. It is lost if the book is renamed, moved or replaced through upload,
+  the same as other per-book state.
+- The fork's OTA side (URL and releases) is owned by `spec-fork-sync.md`.
 
 ## Scope boundaries
 
 In:
 - The menu entries, search, one-by-one preview, set and restore, for EPUB only.
 - A per-book override file read by the single cover choke point.
-- The OTA release URL of the fork.
 
 Out (named so they are not added quietly):
 - TXT and XTC books. TXT already has a sidecar cover (`lib/Txt/Txt.cpp:52-82`).
@@ -106,8 +113,8 @@ Never out:
 - Choose one by one, full screen (user, 2026-11-26: "Una a una").
 - Hook at `Epub::ensureCachedCoverImage` (`lib/Epub/Epub.cpp:1491`), the source-image choke point
   that `generateCoverBmp`, `generateThumbBmpInternal` and `tryGenerateJpegThumbPair` all go
-  through. The decoder is picked by the href extension, so the override path must also drive
-  the decoder choice. `hasCoverImage()` must be true when an override exists.
+  through. The decoder is picked by the href extension at **four** points (`Epub.cpp:1325`,
+  `:1421`, `:1482`, `:1552`), so all four read the effective href. `hasCoverImage()` must be true when an override exists.
 - The override lives in the book's cache dir and is added to the preserved-files lists in
   `src/util/BookCacheUtils.cpp:21-62`, so **Delete cache** keeps it.
   - Ceiling: renaming or moving the book loses it, like every per-book state.
@@ -130,37 +137,46 @@ Never out:
 - Book menu: `SetCover` and `RestoreCover` actions in `BookActions::buildBookActionItems` and the
   three switches (Library, Browse Files, Saved items).
 - Strings: new `STR_*` keys in English.
-- OTA URL: `CROSSINK_OTA_RELEASE_URL` → `pausf/CrossInk`.
 
 ## Verification criteria
 
 - The cover override store shall return the override path for a book when its override file
   exists, and an empty path otherwise.
   Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.ReturnsOverrideOnlyWhenPresent
-- When a cover override is set or restored, the book cache shall keep `progress.bin`, bookmarks
-  and stats, and delete every `thumb_*_v2.bmp` and `cover*_v2.bmp`.
+- While an override exists, `CoverOverride::effectiveHref` shall return a `.jpg` href, and
+  otherwise the EPUB's own href unchanged.
+  Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.EffectiveHrefPrefersOverride
+- When a cover override is installed or restored, the book cache shall keep `progress.bin`,
+  `sync.bin` and `reader_settings.bin`, and shall delete every `thumb_*_v2.bmp`,
+  `thumb_*_fit_v2.bmp` and `cover*_v2.bmp`.
   Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.InvalidationKeepsUserState
 - When **Delete cache** clears a book's cache, the cover override file shall be preserved.
   Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.ClearCachePreservesOverride
+- If the staged file does not start with `FF D8 FF`, then install shall fail, delete the `.part`
+  and leave the previous override and thumbnails untouched.
+  Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.RejectsNonJpeg
+- If the staged file is under 1 KB or over 2 MB, then install shall fail the same way.
+  Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.RejectsOutOfBoundsSize
+- If the staged file is missing (download failed), then install shall fail and leave the previous
+  state untouched.
+  Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.MissingPartKeepsPreviousCover
 - The Open Library client shall build a search URL with the query URL-encoded and
   `fields=cover_i,title,author_name&limit=20`.
   Proof: test/open_library/OpenLibraryTest.cpp OpenLibraryTest.BuildsEncodedSearchUrl
 - When the search response holds `docs`, the client shall return the `cover_i` of every doc that
   has one, in order, and skip the rest.
   Proof: test/open_library/OpenLibraryTest.cpp OpenLibraryTest.ParsesCoverIdsSkippingMissing
-- If the response is not JSON, has no `docs`, or exceeds its size cap, then the client shall
-  return failure without crashing.
+- If the HTTP status is not 200, the body is not JSON, has no `docs`, or is longer than 32 KiB,
+  then the parser shall return failure. The parser itself enforces the 32 KiB cap, whatever the
+  transport did.
   Proof: test/open_library/OpenLibraryTest.cpp OpenLibraryTest.RejectsMalformedResponses
-- If a downloaded cover is not a JPEG (wrong magic bytes) or the download fails, then the store
-  shall leave the previous cover untouched and delete the partial file.
-  Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.FailedDownloadKeepsPreviousCover
-- When the user confirms a cover on the X4 Pro, home, Library and the sleep screen shall show it
-  without a reboot. Restore shall bring the original back.
-  Proof: manual — hardware check on X4 Pro, recorded in the change before landing
-- The x4-pro firmware shall query `https://api.github.com/repos/pausf/CrossInk/releases/latest`
-  for updates.
-  Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.OtaPointsAtFork
-- Q: ¿Cómo lleva el robot el cambio encima de cada versión oficial? → A: Merge en rama fija (Recommended). Rechazadas: parches con git am -3 (cada conflicto obliga a regenerar parches), rebase + force-push (reescribe historia, prohibido por el contrato)
+- When the user confirms a cover on the X4 Pro, home (and carousel theme), Library and sleep screen
+  shall show it without a reboot, and it shall still be there after a reboot and after
+  **Delete cache**. Restore shall bring the original back. A search with no results and a cover
+  that cannot be displayed shall show their messages.
+  Proof: manual — hardware check on X4 Pro, recorded on checklist box 7 before landing
+  (ceiling: the Epub.cpp hook has no native test, since `Epub` needs a real EPUB on Storage; this
+  manual check is its proof)
 
 ## Approach
 
@@ -229,10 +245,12 @@ runs ahead of releases), and set as the fork's default branch so scheduled workf
 - Install:
   1. Download to `cover_override.jpg.part`.
   2. Check the first three bytes are `FF D8 FF` and the size is between 1 KB and 2 MB.
-  3. Delete derived files.
-  4. Rename the `.part` over the target.
+  3. Rename the `.part` over the target.
+  4. Delete derived files.
   
-  If any step fails, the `.part` is deleted and the old state stays.
+  If steps 1-3 fail, the `.part` is deleted and nothing else changes. If a delete in step 4
+  fails, it is logged; the worst case is a stale thumbnail until the next cache clear, never
+  lost data.
 - Restore: delete the override, then the derived files.
 - Derived files are `thumb_*_v2.bmp`, `thumb_*_fit_v2.bmp` and `cover*_v2.bmp`, listed with the
   existing Storage directory API. Nothing else is touched: progress, sync, stats and settings
@@ -242,7 +260,8 @@ runs ahead of releases), and set as the fork's default branch so scheduled workf
 
 **The choke point.** `ensureCachedCoverImage` returns the override path when the override exists.
 
-- Its three callers decide the decoder from an effective href: `CoverOverride::effectiveHref()`
+- The four decoder decision points (`Epub.cpp:1325`, `:1421` in `tryGenerateJpegThumbPair`,
+  `:1482`, `:1552`) decide from an effective href: `CoverOverride::effectiveHref()`
   returns `"cover_override.jpg"` when the override exists, else the EPUB href. The existing
   `hasJpgExtension` branch then picks the JPEG decoder with no further edits.
 - `hasCoverImage()` ORs in the override's existence.
@@ -272,29 +291,38 @@ upstream values are unchanged.
   the override exists.
 - Each of the three switches gets two cases that launch the activity or call restore.
 
-**The OTA URL.** Change the default of `CROSSINK_OTA_RELEASE_URL` in `OtaUpdater.cpp:30-34`. It is a
-one-line hunk and does not touch `platformio.ini`, which upstream edits every release.
+**The OTA URL** (owned by `spec-fork-sync.md`). Change the default of `CROSSINK_OTA_RELEASE_URL` in
+`OtaUpdater.cpp:30-34`. It is a one-line hunk and does not touch `platformio.ini`, which upstream
+edits every release.
 
-**The CI.**
+**The CI** (owned by `spec-fork-sync.md`).
 
-- `fork-sync.yml` runs on `schedule` (daily) and on `workflow_dispatch` with an optional `tag`
-  input. Permissions are `contents: write` and `issues: write`.
+- `fork-sync.yml` runs on `schedule` (daily) and on `workflow_dispatch` with optional `tag` and
+  `branch` inputs. `branch` defaults to `covers` and exists so the conflict path can be tested on
+  a throwaway branch. Permissions are `contents: write` and `issues: write`.
 - Steps:
-  1. `python3 scripts/fork_sync.py` reads `gh api repos/uxjulia/CrossInk/releases` and
-     `gh release list -R pausf/CrossInk`, then prints the tag or nothing.
-  2. Checkout `covers` with full history.
+  1. `python3 scripts/fork_sync.py` gets the upstream releases JSON
+     (`gh api repos/uxjulia/CrossInk/releases`) and the fork's **release** tags
+     (`gh release list -R pausf/CrossInk`), then prints the tag to sync or nothing. Its rule is
+     in `spec-fork-sync.md`.
+  2. Checkout `<branch>` with full history.
   3. Fetch the tag into `refs/upstream/<tag>`, so no upstream tag is created in the fork.
-  4. `git merge --no-edit refs/upstream/<tag>` as the pausf noreply identity, then
-     `git submodule update --init --recursive`.
+  4. `git merge --no-edit refs/upstream/<tag>` as `pausf <44770747+pausf@users.noreply.github.com>`,
+     then `git submodule update --init --recursive`. If the tag is already merged (a human resolved
+     a conflict by hand), the merge is a no-op and the run carries on.
   5. Setup with `.github/actions/setup-platformio`.
   6. `CROSSINK_RELEASE_VERSION=<tag> pio run -e x4-pro`.
-  7. Push `covers`.
+  7. Push the merge commit to `sync/<tag>`, never to `<branch>` yet.
   8. `gh release create <tag> --target <merge sha> .pio/build/x4-pro/firmware-x4-pro-<tag>.bin`,
      not a draft and not a prerelease.
-- Any failure before step 8 runs `gh issue create`, naming the tag and the failed step.
+  9. Fast-forward `<branch>` to the merge commit and delete `sync/<tag>`.
+- Any failed step runs `gh issue create` titled `fork-sync: <tag>`, naming the failed step. It
+  skips this if an open issue with that title already exists, so a lasting conflict opens one
+  issue, not one a day. A failure before step 9 leaves `<branch>` where it was.
 - **Upstream's own workflows are disabled in the fork with `gh workflow disable`**, not deleted.
   Editing them would be merge conflicts every release, and `issue-triage.yml` would fire on the
-  failure issue with `owner: 'uxjulia'`.
+  failure issue with `owner: 'uxjulia'`. That state lives in repo settings, so a merge cannot
+  re-enable it.
 
 ### The alternatives it beat
 
@@ -347,10 +375,9 @@ one-line hunk and does not touch `platformio.ini`, which upstream edits every re
 
 ## Checklist
 
-- [ ] branch rebased onto upstream tag v2.0.0; `lib/CoverOverride` (path, exists, install from `.part` with JPEG magic and size check, restore, derived-file invalidation) hooked into `Epub::ensureCachedCoverImage`, the three decoder choices and `hasCoverImage`, plus the clear-preserve entry in `BookCacheUtils.cpp`, with `test/cover_override` · Closes: the cover override store shall return the override path…; When a cover override is set or restored…; When **Delete cache** clears…; If a downloaded cover is not a JPEG…
-- [ ] `lib/OpenLibrary` (search URL, filtered parse of `cover_i`, size cap) with `test/open_library` · independent · Closes: the Open Library client shall build a search URL…; When the search response holds `docs`…; If the response is not JSON…
-- [ ] OTA default URL pointed at pausf/CrossInk with its test · independent · Closes: The x4-pro firmware shall query `https://api.github.com/repos/pausf/CrossInk/releases/latest`…
-- [ ] `scripts/fork_sync.py` decision function with `scripts/test_fork_sync.py` · independent · Closes: (fork-sync) When upstream has a stable `vX.Y.Z`…; ignore prereleases…; While the fork already has a release…; compare versions numerically…
-- [ ] `CoverSearchActivity` (keyboard prefilled, Wi-Fi check, Open Library search, one-by-one full-screen preview, install, restore) wired into `SetCover`/`RestoreCover` in `BookActions` and the Library, Browse Files and Saved items switches, new English strings regenerated, `pio run -e x4-pro` compiles · waits on boxes 1 and 2 · Closes: nothing alone (prepares the hardware criterion)
-- [ ] `.github/workflows/fork-sync.yml` (schedule + dispatch, merge into `covers`, build x4-pro, publish, issue on failure); GitHub fork `pausf/CrossInk` created, `covers` pushed as default branch, upstream workflows disabled — needs the user's go-ahead to push · waits on boxes 3 and 4 · Closes: (fork-sync) If the merge conflicts or the build fails…; When a sync succeeds…
-- [ ] hardware check on the X4 Pro: flash the fork firmware once, set a cover from Library and from Browse Files, see it on home, Library and sleep screen, restore it, survive Delete cache · waits on boxes 5 and 6 · Closes: When the user confirms a cover on the X4 Pro…
+- [ ] local, never-pushed branch moved onto upstream tag v2.0.0 (`git rebase --onto v2.0.0`, no force-push exists yet to break); `lib/CoverOverride` (path, exists, install from `.part` with JPEG magic and size check, restore, derived-file invalidation) hooked into `Epub::ensureCachedCoverImage`, the three decoder choices and `hasCoverImage`, plus the clear-preserve entry in `BookCacheUtils.cpp`, with `test/cover_override` · Closes: every cover-override criterion whose Proof is in `test/cover_override/CoverOverrideTest.cpp`
+- [ ] `lib/OpenLibrary` (search URL, filtered parse of `cover_i`, size cap) with `test/open_library` · independent · Closes: every criterion whose Proof is in `test/open_library/OpenLibraryTest.cpp`
+- [ ] `scripts/fork_sync.py` decision function and the OTA default URL pointed at pausf/CrossInk, with `scripts/test_fork_sync.py` · independent · Closes: every fork-sync criterion whose Proof is in `scripts/test_fork_sync.py`
+- [ ] `CoverSearchActivity` (keyboard prefilled, Wi-Fi check, Open Library search, one-by-one full-screen preview, install, restore) wired into `SetCover`/`RestoreCover` in `BookActions` and the Library, Browse Files and Saved items switches, new English strings (change cover, restore cover, no covers found, cannot display cover) regenerated, `pio run -e x4-pro` compiles · waits on boxes 1 and 2 · Closes: nothing alone (box 6 proves it on hardware)
+- [ ] `.github/workflows/fork-sync.yml` (schedule + dispatch, merge into `covers`, build x4-pro, publish, issue on failure); GitHub fork `pausf/CrossInk` created, `covers` pushed as default branch, upstream workflows disabled — needs the user's go-ahead to push · waits on boxes 3 and 4 · Closes: (fork-sync) the two manual criteria, recorded on this box
+- [ ] hardware check on the X4 Pro: flash the `firmware-x4-pro-v2.0.0.bin` from the fork's first release with the official web installer, set a cover from Library, Browse Files and Saved items, see it on home (and carousel), Library and sleep screen, reboot, Delete cache, restore it, try a no-result search; evidence recorded on this box · waits on boxes 4 and 5 · Closes: When the user confirms a cover on the X4 Pro…
