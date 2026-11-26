@@ -2,6 +2,7 @@
 
 Tracker: none
 Targets: cover-override
+Durable decisions: the ones in Prior decisions below and in spec-fork-sync.md
 Governs: lib/CoverOverride/** lib/OpenLibrary/** src/activities/cover/** test/cover_override/** test/open_library/**
 Kind: new work (not a bug)
 
@@ -159,3 +160,187 @@ Never out:
 - The x4-pro firmware shall query `https://api.github.com/repos/pausf/CrossInk/releases/latest`
   for updates.
   Proof: test/cover_override/CoverOverrideTest.cpp CoverOverrideTest.OtaPointsAtFork
+- Q: ¿Cómo lleva el robot el cambio encima de cada versión oficial? → A: Merge en rama fija (Recommended). Rechazadas: parches con git am -3 (cada conflicto obliga a regenerar parches), rebase + force-push (reescribe historia, prohibido por el contrato)
+
+## Approach
+
+### Summary
+
+The fork lives on a long-lived branch, `covers`, cut from upstream tag `v2.0.0` (not `main`, which
+runs ahead of releases), and set as the fork's default branch so scheduled workflows run there.
+
+- **The firmware side** adds two small libraries and one activity:
+  - `lib/CoverOverride`: a per-book `cover_override.jpg` in the cache dir, plus invalidation.
+  - `lib/OpenLibrary`: the search URL and a parser for its response.
+  - `src/activities/cover/CoverSearchActivity`: keyboard → Wi-Fi → search → one-by-one preview →
+    install.
+  
+  Upstream files get only hooks: the cover choke point, the book menu, the preserve list, one
+  string block and the OTA URL.
+- **The CI side** is one workflow, `fork-sync.yml`. A pure Python decision script picks the
+  upstream tag, then the workflow runs `git merge` of that tag into `covers`, builds `x4-pro`,
+  and publishes the release. If something fails, it opens an issue instead.
+
+### Technical context
+
+- C++20 with Arduino-ESP32 and ESP-IDF through PlatformIO (`platformio.ini`, `[env:x4-pro]`
+  :477-512), built for an ESP32-S3 with PSRAM. Shared code stays C3-safe.
+- Libraries already in play:
+  - ArduinoJson 7.4.2, used with `DeserializationOption::Filter`.
+  - `pluginhttp::request` for a bounded JSON GET with a reusable TLS session
+    (`src/util/PluginHttp.h`).
+  - `HttpDownloader::downloadToFile` with `stageAsPart` for the image.
+  - `JpegToBmpConverter` for the preview.
+  - `KeyboardEntryActivity`, `WifiSelectionActivity` and `UiListActivity`/FreeInkUI.
+- Tests are native GoogleTest under `test/<target>/`, each with its own `CMakeLists.txt` and
+  `stubs/` (see `test/bookmark_store`), registered from `test/CMakeLists.txt`. The CI script's
+  tests use Python `unittest`.
+- Generated files: run `scripts/gen_i18n.py` after editing `english.yaml`. Never hand-edit
+  `lib/I18n/I18n*.h|cpp`.
+- **Blast radius.**
+  - New files:
+    - `lib/CoverOverride/{CoverOverride.h,.cpp}`
+    - `lib/OpenLibrary/{OpenLibrary.h,.cpp}`
+    - `src/activities/cover/CoverSearchActivity.{h,cpp}`
+    - `test/cover_override/*`
+    - `test/open_library/*`
+    - `scripts/fork_sync.py`
+    - `scripts/test_fork_sync.py`
+    - `.github/workflows/fork-sync.yml`
+  - Upstream files touched, hooks only:
+    - `lib/Epub/Epub.cpp` (`ensureCachedCoverImage`, the decoder choice in `generateCoverBmp` /
+      `generateThumbBmpInternal` / `tryGenerateJpegThumbPair`, `hasCoverImage`)
+    - `src/activities/home/FileBrowserActionActivity.h` (enum)
+    - `src/activities/home/BookActions.cpp` (menu items)
+    - `src/activities/library/LibraryActivity.cpp`
+    - `src/activities/home/FileBrowserActivity.cpp`
+    - `src/activities/home/SavedItemsHomeActivity.cpp` (switch cases)
+    - `src/util/BookCacheUtils.cpp` (clear-preserve list)
+    - `lib/I18n/translations/english.yaml`
+    - `src/network/OtaUpdater.cpp` (default URL)
+    - `test/CMakeLists.txt`
+  - About 10 upstream files and 12 new ones.
+
+### The approach
+
+**The override file.** The override is `<cache>/cover_override.jpg`, where `<cache>` is
+`Epub::getCachePath()`.
+
+- Install:
+  1. Download to `cover_override.jpg.part`.
+  2. Check the first three bytes are `FF D8 FF` and the size is between 1 KB and 2 MB.
+  3. Delete derived files.
+  4. Rename the `.part` over the target.
+  
+  If any step fails, the `.part` is deleted and the old state stays.
+- Restore: delete the override, then the derived files.
+- Derived files are `thumb_*_v2.bmp`, `thumb_*_fit_v2.bmp` and `cover*_v2.bmp`, listed with the
+  existing Storage directory API. Nothing else is touched: progress, sync, stats and settings
+  stay.
+- Add the override to the **clear** preserve list (`BookCacheUtils.cpp:47-55`), not the
+  **upload** list. Replacing the book file is new content, so its override goes.
+
+**The choke point.** `ensureCachedCoverImage` returns the override path when the override exists.
+
+- Its three callers decide the decoder from an effective href: `CoverOverride::effectiveHref()`
+  returns `"cover_override.jpg"` when the override exists, else the EPUB href. The existing
+  `hasJpgExtension` branch then picks the JPEG decoder with no further edits.
+- `hasCoverImage()` ORs in the override's existence.
+- After install or restore, the activity calls `RECENT_BOOKS.updateBook(..., CoverState::Unknown)`
+  and `HomeCoverCache::invalidate()`.
+
+**The search activity.** `CoverSearchActivity` is a plain `Activity`, not a `CatalogActivity`: the
+catalog base is a text list, and the user chose a full-screen preview.
+
+- On enter, it opens `KeyboardEntryActivity`, prefilled with `title author` from the book's
+  metadata.
+- Then it checks Wi-Fi with the same check as `CatalogActivity::checkAndConnectWifi`, launching
+  `WifiSelectionActivity` if needed.
+- Then it calls `pluginhttp::request` on `OpenLibrary::searchUrl(q)`, capped at 32 KiB, with one
+  owned TLS session for the whole activity.
+- `OpenLibrary::parseCoverIds` turns the response into up to 20 `cover_i` values.
+- Preview: download `-M.jpg` for the current index to a temp file in the cache dir, convert it with
+  `JpegToBmpConverter` to fit the screen, and draw it with a "n / N" footer.
+  - Left/right or swipe changes the index and repeats the preview.
+  - Confirm downloads `-L.jpg` and installs it. Back cancels.
+- The temp files are deleted in `onExit()`, and Wi-Fi follows the existing teardown pattern.
+
+**The menu.** `FileBrowserAction::SetCover` and `RestoreCover` are added at the end of the enum, so
+upstream values are unchanged.
+
+- Both appear in `buildBookActionItems` inside the EPUB block. `RestoreCover` appears only while
+  the override exists.
+- Each of the three switches gets two cases that launch the activity or call restore.
+
+**The OTA URL.** Change the default of `CROSSINK_OTA_RELEASE_URL` in `OtaUpdater.cpp:30-34`. It is a
+one-line hunk and does not touch `platformio.ini`, which upstream edits every release.
+
+**The CI.**
+
+- `fork-sync.yml` runs on `schedule` (daily) and on `workflow_dispatch` with an optional `tag`
+  input. Permissions are `contents: write` and `issues: write`.
+- Steps:
+  1. `python3 scripts/fork_sync.py` reads `gh api repos/uxjulia/CrossInk/releases` and
+     `gh release list -R pausf/CrossInk`, then prints the tag or nothing.
+  2. Checkout `covers` with full history.
+  3. Fetch the tag into `refs/upstream/<tag>`, so no upstream tag is created in the fork.
+  4. `git merge --no-edit refs/upstream/<tag>` as the pausf noreply identity, then
+     `git submodule update --init --recursive`.
+  5. Setup with `.github/actions/setup-platformio`.
+  6. `CROSSINK_RELEASE_VERSION=<tag> pio run -e x4-pro`.
+  7. Push `covers`.
+  8. `gh release create <tag> --target <merge sha> .pio/build/x4-pro/firmware-x4-pro-<tag>.bin`,
+     not a draft and not a prerelease.
+- Any failure before step 8 runs `gh issue create`, naming the tag and the failed step.
+- **Upstream's own workflows are disabled in the fork with `gh workflow disable`**, not deleted.
+  Editing them would be merge conflicts every release, and `issue-triage.yml` would fire on the
+  failure issue with `owner: 'uxjulia'`.
+
+### The alternatives it beat
+
+| Considered | Why it lost |
+|---|---|
+| Plugin (`device.json`) | Cannot write into a book's cache dir: fixed `dest_dir`, no `/` in filenames, hash not exposed. |
+| Upstream PR | The user does not want to depend on acceptance (2026-11-26). It stays the cleanest path if that changes. |
+| Patches + `git am -3` | Every conflict means regenerating the patches by hand (user, 2026-11-26). |
+| Rebase + force-push | Rewrites the fork's history, which the contract forbids. |
+| Sidecar `<book>.jpg` next to the EPUB | Shows up in Browse Files as a stray image, and Rename/Move would leave it behind. It would survive cache wipes, though. It is the upgrade path named in Prior decisions. |
+| `CatalogActivity` subclass | Text rows only. A full-screen preview would fight the base class. |
+| OTA URL as a build flag in `platformio.ini` | `platformio.ini` changes every upstream release, so it means more conflicts than a one-line default in `OtaUpdater.cpp`. |
+| Thumbnail grid | The user chose one by one. |
+
+### Risks
+
+| Risk | Mitigation |
+|---|---|
+| An upstream refactor of `Epub.cpp` or the menu breaks the merge | The workflow opens an issue and publishes nothing (`spec-fork-sync.md`). The hooks are a few lines each, so resolving the conflict is small. |
+| Open Library returns a progressive JPEG the converter rejects | The preview shows "can't display", the user moves on, and the cover is never installed. The magic-byte check does not catch this; it is detected at convert time and that result is skipped. |
+| A cover too tall or wide for the slot | The existing crop and fit logic of the thumb generator handles it. Nothing new. |
+| Heap fragmentation from repeated TLS handshakes | One session per activity, as `pluginhttp` recommends. PSRAM on the X4 Pro gives more headroom. |
+| A fork release tag collides with a tag copied at fork time | Only versions newer than the fork date are released. The decision script compares against fork **releases**, and `gh release create` fails loudly if the tag exists. |
+| The first switch to the fork bricks the reader | Not mitigated by code. The user flashes with the official web installer, which can always re-flash the official firmware. **Accepted.** |
+| A `pio run` failure caused by CI caching, not by the code | A rerun via `workflow_dispatch` with the tag. The issue says how. |
+
+### Validation and rollback
+
+- Native tests (`test/cover_override`, `test/open_library`) and `python3 -m unittest
+  scripts/test_fork_sync.py` carry the criteria. Then `pio run -e x4-pro` must compile, and the
+  hardware check on the X4 Pro proves the visible behaviour.
+- **Tests that could pass for the wrong reason:**
+  - `InvalidationKeepsUserState` would pass if invalidation deleted nothing. It must also assert
+    that the thumbs are gone, and it must be watched failing with the delete loop commented out.
+  - `ParsesCoverIdsSkippingMissing` must include a doc without `cover_i` in the middle, or the
+    skip is never exercised.
+  - `test_ignores_prereleases_and_suffixes` must include a `-rc` that is numerically the newest.
+- Rollback on the device: flash the official firmware with the web installer, and OTA goes back to
+  upstream. In the repo: revert the branch, and nothing migrates. A leftover
+  `cover_override.jpg` is ignored by official firmware.
+
+### Complexity deliberately kept
+
+- **The `.part` + magic check + rename sequence**, instead of downloading straight over the
+  override: a failed or wrong download must never leave a book with a broken cover.
+- **`refs/upstream/<tag>` instead of fetching tags**, so the fork never holds upstream's tag at
+  upstream's commit under the name its own release needs.
+- **The decision script in Python instead of inline shell in the YAML**: it is the only part with
+  logic (version ordering, prerelease filtering), and it needs tests.
