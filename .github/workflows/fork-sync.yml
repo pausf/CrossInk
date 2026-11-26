@@ -1,0 +1,120 @@
+name: Fork sync
+
+# Follows stable uxjulia/CrossInk releases: merge the tag into the fork's
+# branch, build x4-pro, publish, then move the branch. Rule and failure
+# contract: .agents/changes/add-cover-search-fork/spec-fork-sync.md
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream tag to sync (empty = decide automatically)
+        required: false
+      branch:
+        description: Branch carrying the fork's changes
+        required: false
+        default: covers
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: uxjulia/CrossInk
+  BRANCH: ${{ inputs.branch || 'covers' }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+
+      - name: Decide
+        id: decide
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          else
+            gh api --paginate "repos/$UPSTREAM/releases" | jq -s 'add' > "$RUNNER_TEMP/upstream.json"
+            gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName -q '.[].tagName' > "$RUNNER_TEMP/fork.txt"
+            tag=$(python3 scripts/fork_sync.py "$RUNNER_TEMP/upstream.json" "$RUNNER_TEMP/fork.txt")
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Tag to sync: ${tag:-none}"
+
+      - name: Merge upstream tag
+        if: steps.decide.outputs.tag != ''
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          git config user.name pausf
+          git config user.email 44770747+pausf@users.noreply.github.com
+          # A private ref, so the fork never holds upstream's tag under the name its own release needs.
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" "refs/tags/$TAG:refs/upstream/$TAG"
+          git merge --no-edit "refs/upstream/$TAG"
+          git submodule update --init --recursive
+
+      - uses: ./.github/actions/setup-platformio
+        if: steps.decide.outputs.tag != ''
+        with:
+          cache-scope: x4-pro
+
+      - name: Build x4-pro
+        if: steps.decide.outputs.tag != ''
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          ver="${TAG#v}"
+          sed -i "/^\[crossink\]$/,/^\[/s/^version = .*/version = $ver/" platformio.ini
+          CROSSINK_RELEASE_VERSION="$ver" pio run -j1 -e x4-pro
+          git checkout -- platformio.ini
+          test -f ".pio/build/x4-pro/firmware-x4-pro-v$ver.bin"
+
+      - name: Publish
+        if: steps.decide.outputs.tag != ''
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          git push origin "HEAD:refs/heads/sync/$TAG"
+          gh release create "$TAG" --target "$sha" --title "$TAG" \
+            --notes "Upstream $UPSTREAM $TAG + cover search. Built by fork-sync." \
+            ".pio/build/x4-pro/firmware-x4-pro-v${TAG#v}.bin"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          git push origin --delete "sync/$TAG"
+
+      - name: Open issue on failure
+        if: failure() && steps.decide.outputs.tag != ''
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="fork-sync: $TAG"
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json title -q ".[] | select(.title == \"$title\") | .title")
+          [ -n "$open" ] && { echo "Issue already open"; exit 0; }
+          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "Sync of $UPSTREAM $TAG failed: $RUN_URL
+
+          Nothing was published and \`$BRANCH\` did not move. Merge \`$TAG\` into \`$BRANCH\` by hand, push, then run the workflow again (or wait for the next scheduled run)."
+
+      - name: Open issue when deciding fails
+        if: failure() && steps.decide.outputs.tag == ''
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="fork-sync: decide step failed"
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json title -q ".[] | select(.title == \"$title\") | .title")
+          [ -n "$open" ] && exit 0
+          gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$RUN_URL"
