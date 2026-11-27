@@ -76,6 +76,9 @@ jobs:
         if: steps.decide.outputs.tag != ''
         env:
           TAG: ${{ steps.decide.outputs.tag }}
+          # Upstream injects these from repo vars; without them language and font downloads report unavailable.
+          CROSSINK_ASSET_BASE_URL: https://crossink-languages.s3.us-east-1.amazonaws.com/v1/
+          CROSSINK_FONT_BASE_URL: http://crossink-fonts.s3.us-east-1.amazonaws.com/
         run: |
           ver="${TAG#v}"
           sed -i "/^\[crossink\]$/,/^\[/s/^version = .*/version = $ver/" platformio.ini

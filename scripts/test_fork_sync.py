@@ -49,6 +49,11 @@ class TestForkSync(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), "https://api.github.com/repos/pausf/CrossInk/releases/latest")
 
+    def test_build_injects_download_endpoints(self):
+        wf = (REPO / ".github/workflows/fork-sync.yml").read_text()
+        self.assertIn("CROSSINK_ASSET_BASE_URL: https://crossink-languages.s3.us-east-1.amazonaws.com/v1/", wf)
+        self.assertIn("CROSSINK_FONT_BASE_URL: http://crossink-fonts.s3.us-east-1.amazonaws.com/", wf)
+
 
 if __name__ == "__main__":
     unittest.main()
