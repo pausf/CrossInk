@@ -1,6 +1,7 @@
 #include "SavedItemsHomeActivity.h"
 
 #include <Epub.h>
+#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -17,6 +18,7 @@
 #include "FileBrowserActionActivity.h"
 #include "FilenameFontSystem.h"
 #include "MappedInputManager.h"
+#include "activities/cover/CoverSearchActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/CompactHeader.h"
 #include "components/TouchHeaderBackButton.h"
@@ -319,12 +321,18 @@ void SavedItemsHomeActivity::showSavedBookActionMenu(const int bookIndex, const 
   const SavedBookEntry entry = books[bookIndex];
 
   std::vector<FileBrowserActionActivity::MenuItem> items;
-  items.reserve(2);
+  items.reserve(4);
   if (entry.bookmarkCount > 0) {
     items.push_back({FileBrowserAction::DeleteBookmarks, StrId::STR_DELETE_BOOKMARKS});
   }
   if (entry.clippingCount > 0) {
     items.push_back({FileBrowserAction::DeleteClippings, StrId::STR_DELETE_CLIPPINGS});
+  }
+  if (FsHelpers::hasEpubExtension(entry.bookPath)) {
+    items.push_back({FileBrowserAction::SetCover, StrId::STR_CHANGE_COVER});
+    if (CoverSearchActivity::hasOverride(entry.bookPath)) {
+      items.push_back({FileBrowserAction::RestoreCover, StrId::STR_RESTORE_COVER});
+    }
   }
 
   startActivityForResult(
@@ -358,6 +366,21 @@ void SavedItemsHomeActivity::showSavedBookActionMenu(const int bookIndex, const 
             case FileBrowserAction::DeleteClippings:
               CLIPPINGS.loadForBook(entry.bookPath, entry.bookTitle, entry.bookAuthor, entry.bookType);
               CLIPPINGS.clearAll();
+              break;
+            case FileBrowserAction::SetCover:
+              if (auto search = makeUniqueNoThrow<CoverSearchActivity>(renderer, mappedInput, entry.bookPath)) {
+                startActivityForResult(std::move(search), [this](const ActivityResult&) {
+                  reloadSavedBooks();
+                  requestUpdate();
+                });
+                return;
+              }
+              LOG_ERR("SVA", "OOM: CoverSearchActivity");
+              break;
+            case FileBrowserAction::RestoreCover:
+              if (!CoverSearchActivity::restoreCover(entry.bookPath)) {
+                LOG_ERR("SVA", "Failed to restore cover for: %s", entry.bookPath.c_str());
+              }
               break;
             default:
               break;

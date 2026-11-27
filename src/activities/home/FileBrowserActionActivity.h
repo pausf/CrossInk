@@ -33,6 +33,8 @@ enum class FileBrowserAction : int {
   ToggleBookStatsTracking = 20,
   UploadFolderProgress = 21,
   SyncProgress = 22,
+  SetCover = 23,
+  RestoreCover = 24,
 };
 
 class FileBrowserActionActivity final : public Activity {

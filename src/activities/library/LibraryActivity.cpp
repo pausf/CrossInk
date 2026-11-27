@@ -22,6 +22,7 @@
 
 #include "CrossPointState.h"
 #include "FilenameFontSystem.h"
+#include "activities/cover/CoverSearchActivity.h"
 #include "activities/home/BookActions.h"
 #include "activities/home/FileBrowserActionActivity.h"
 #include "activities/home/RecentBookProgress.h"
@@ -1813,6 +1814,15 @@ void LibraryActivity::showBookActionMenu(const size_t bookIndex, const bool igno
                    return;
                  case FileBrowserAction::SendNearby:
                    activityManager.goToNearbyBookSend(book.path, false);
+                   return;
+                 case FileBrowserAction::SetCover:
+                   openDialog(makeUniqueNoThrow<CoverSearchActivity>(renderer, mappedInput, book.path),
+                              [this](const ActivityResult&) { reloadAfterBookAction(); });
+                   return;
+                 case FileBrowserAction::RestoreCover:
+                   if (!CoverSearchActivity::restoreCover(book.path))
+                     LOG_ERR("LIB", "Failed to restore cover for: %s", book.path.c_str());
+                   reloadAfterBookAction();
                    return;
                  case FileBrowserAction::PinFavorite:
                  case FileBrowserAction::UnpinFavorite:

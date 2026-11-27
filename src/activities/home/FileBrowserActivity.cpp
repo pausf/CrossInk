@@ -27,6 +27,7 @@
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "activities/boot_sleep/ImageFolderIndex.h"
+#include "activities/cover/CoverSearchActivity.h"
 #include "activities/network/StatsUploadActivity.h"
 #include "activities/reader/EpubReaderActivity.h"
 #include "activities/settings/SettingsActivity.h"
@@ -644,6 +645,8 @@ void FileBrowserActivity::showDirectoryActionMenu(const std::string& entry, bool
                              case FileBrowserAction::ResetReaderSettings:
                              case FileBrowserAction::SendNearby:
                              case FileBrowserAction::Rename:
+                             case FileBrowserAction::SetCover:
+                             case FileBrowserAction::RestoreCover:
                                return;
                            }
                          });
@@ -825,6 +828,19 @@ void FileBrowserActivity::showFileActionMenu(const std::string& entry, bool igno
             return;
           case FileBrowserAction::SendNearby:
             activityManager.goToNearbyBookSend(fullPath, false);
+            return;
+          case FileBrowserAction::SetCover:
+            if (auto search = makeUniqueNoThrow<CoverSearchActivity>(renderer, mappedInput, fullPath)) {
+              startActivityForResult(std::move(search), [this](const ActivityResult&) { requestUpdate(); });
+            } else {
+              LOG_ERR("FileBrowser", "Cannot allocate cover search for: %s", fullPath.c_str());
+            }
+            return;
+          case FileBrowserAction::RestoreCover:
+            if (!CoverSearchActivity::restoreCover(fullPath)) {
+              LOG_ERR("FileBrowser", "Failed to restore cover for: %s", fullPath.c_str());
+            }
+            requestUpdate();
             return;
           case FileBrowserAction::Delete:
             promptDeleteFile(fullPath, entry);

@@ -24,6 +24,7 @@
 #include "RecentBookProgress.h"
 #include "RecentBooksStore.h"
 #include "activities/RenderLock.h"
+#include "activities/cover/CoverSearchActivity.h"
 #include "activities/network/StatsUploadActivity.h"
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/BookStatsActivity.h"
@@ -59,7 +60,7 @@ std::string bookStatsCachePath(const std::string& path) {
 std::vector<FileBrowserActionActivity::MenuItem> buildBookActionItems(const std::string& fullPath,
                                                                       const bool includeRemoveFromRecents) {
   std::vector<FileBrowserActionActivity::MenuItem> items;
-  items.reserve(includeRemoveFromRecents ? 10 : 9);
+  items.reserve(includeRemoveFromRecents ? 12 : 11);
   items.push_back({FileBrowserAction::Delete, StrId::STR_DELETE});
   if (hasClearableBookCache(fullPath)) {
     items.push_back({FileBrowserAction::DeleteCache, StrId::STR_DELETE_CACHE});
@@ -71,6 +72,10 @@ std::vector<FileBrowserActionActivity::MenuItem> buildBookActionItems(const std:
   if (FsHelpers::hasEpubExtension(fullPath)) {
     items.push_back({FileBrowserAction::EpubRenderMode, StrId::STR_EPUB_RENDER_MODE});
     items.push_back({FileBrowserAction::ResetReaderSettings, StrId::STR_RESET_BOOK_READER_SETTINGS});
+    items.push_back({FileBrowserAction::SetCover, StrId::STR_CHANGE_COVER});
+    if (CoverSearchActivity::hasOverride(fullPath)) {
+      items.push_back({FileBrowserAction::RestoreCover, StrId::STR_RESTORE_COVER});
+    }
   }
   if (hasReadingStats(fullPath)) {
     if (SETTINGS.shouldTrackReadingStats()) {
