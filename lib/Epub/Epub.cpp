@@ -1,7 +1,6 @@
 #include "Epub.h"
 
 #include <ArduinoJson.h>
-#include <CoverOverride.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <GifImageLayout.h>
@@ -37,6 +36,11 @@
 #include "Epub/parsers/ContentOpfParser.h"
 #include "Epub/parsers/TocNavParser.h"
 #include "Epub/parsers/TocNcxParser.h"
+
+// Fork-only includes stay out of the sorted lists so upstream merges do not conflict.
+// clang-format off
+#include <CoverOverride.h>
+// clang-format on
 
 namespace {
 constexpr int kDefaultThumbHeight = 180;

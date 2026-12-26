@@ -1,7 +1,6 @@
 #include "SavedItemsHomeActivity.h"
 
 #include <Epub.h>
-#include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -18,13 +17,18 @@
 #include "FileBrowserActionActivity.h"
 #include "FilenameFontSystem.h"
 #include "MappedInputManager.h"
-#include "activities/cover/CoverSearchActivity.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "components/CompactHeader.h"
 #include "components/TouchHeaderBackButton.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
+
+// Fork-only includes stay out of the sorted lists so upstream merges do not conflict.
+// clang-format off
+#include <FsHelpers.h>
+#include "activities/cover/CoverSearchActivity.h"
+// clang-format on
 
 namespace fui = freeink::ui;
 

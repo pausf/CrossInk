@@ -23,7 +23,6 @@
 
 #include "CrossPointState.h"
 #include "FilenameFontSystem.h"
-#include "activities/cover/CoverSearchActivity.h"
 #include "activities/home/BookActions.h"
 #include "activities/home/FileBrowserActionActivity.h"
 #include "activities/home/RecentBookProgress.h"
@@ -40,6 +39,11 @@
 #include "components/icons/listIcons.h"
 #include "sync/BookSyncFile.h"
 #include "sync/SyncPending.h"
+
+// Fork-only includes stay out of the sorted lists so upstream merges do not conflict.
+// clang-format off
+#include "activities/cover/CoverSearchActivity.h"
+// clang-format on
 
 namespace fui = freeink::ui;
 

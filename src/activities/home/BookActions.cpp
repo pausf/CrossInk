@@ -28,7 +28,6 @@
 #include "RecentBooksStore.h"
 #include "activities/RenderLock.h"
 #include "activities/boot_sleep/ImageFolderIndex.h"
-#include "activities/cover/CoverSearchActivity.h"
 #include "activities/network/StatsUploadActivity.h"
 #include "activities/reader/BookReadingStats.h"
 #include "activities/reader/BookStatsActivity.h"
@@ -44,6 +43,11 @@
 #include "sync/SyncPending.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookMoveUtils.h"
+
+// Fork-only includes stay out of the sorted lists so upstream merges do not conflict.
+// clang-format off
+#include "activities/cover/CoverSearchActivity.h"
+// clang-format on
 
 namespace BookActions {
 namespace {
