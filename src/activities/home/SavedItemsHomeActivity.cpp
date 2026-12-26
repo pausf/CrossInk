@@ -112,7 +112,7 @@ void SavedItemsHomeActivity::onEnter() {
   Activity::onEnter();
   {
     RenderLock lock(*this);
-    filenameFontSystem.ensureLoaded(renderer);
+    filenameFontSystem.refreshIfLoaded(renderer);
   }
   reloadSavedBooks();
   selectedIndex = 0;
